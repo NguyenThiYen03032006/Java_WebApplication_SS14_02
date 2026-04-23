@@ -1,0 +1,34 @@
+## Phần 1 – Phân tích
+
+Khi không sử dụng transaction, các câu lệnh trong Hibernate có thể được thực thi ngay xuống database do cơ chế auto-commit. Trong đoạn code trên, khi cập nhật trạng thái đơn hàng thành "CANCELLED", thay đổi này có thể đã được lưu lại trước khi bước hoàn kho được thực hiện. Nếu ở bước hoàn kho xảy ra lỗi, ví dụ `order.getProductId()` trả về null, chương trình sẽ dừng lại nhưng không có cơ chế rollback để khôi phục dữ liệu ban đầu. Kết quả là đơn hàng đã bị hủy nhưng số lượng sản phẩm trong kho không được cộng lại. Điều này gây sai lệch tồn kho, làm dữ liệu không đồng bộ và có thể dẫn đến các vấn đề như báo cáo sai hoặc bán thiếu hàng.
+
+## Phần 2 – Sửa lỗi
+```java
+public void cancelOrder(Long orderId) {
+    Session session = HibernateUtils.getSessionFactory().openSession();
+    Transaction tx = null;
+    try {
+        tx = session.beginTransaction();
+        Order order = session.get(Order.class, orderId);
+        if (order == null) {
+            throw new Exception("Đơn hàng không tồn tại!");
+        }
+        order.setStatus("CANCELLED");
+        session.update(order);
+        Product product = session.get(Product.class, order.getProductId());
+        if (product == null) {
+            throw new Exception("Sản phẩm không tồn tại!");
+        }
+        product.setStock(product.getStock() + order.getQuantity());
+        session.update(product);
+        tx.commit();
+    } catch (Exception e) {
+        if (tx != null) {
+            tx.rollback();
+        }
+        System.out.println("Lỗi: " + e.getMessage());
+    } finally {
+        session.close();
+    }
+}
+```
